@@ -238,6 +238,23 @@ DLLEXPORT int GET_NAME(tj3Decompress, BITS_IN_JSAMPLE)
   if (this->croppingRegion.y != 0 || this->croppingRegion.h != 0)
     croppedHeight = this->croppingRegion.h;
 #endif
+
+  /* Reject destination layouts whose span cannot be represented.  On
+     32-bit platforms, (croppedHeight - 1) * pitch can wrap size_t for
+     large caller-supplied pitches, causing row pointers to alias earlier
+     rows.  The final row only needs its written samples, not full pitch
+     padding, so that callers may decode into a subregion of a larger
+     buffer. */
+  if (croppedHeight > 0) {
+    size_t rowSamples = (size_t)dinfo->output_width *
+                        tjPixelSize[pixelFormat];
+    size_t maxSamples = SIZE_MAX / sizeof(_JSAMPLE);
+
+    if (rowSamples > maxSamples ||
+        (size_t)(croppedHeight - 1) >
+          (maxSamples - rowSamples) / (size_t)pitch)
+      THROW("Invalid argument");
+  }
   if ((row_pointer =
        (_JSAMPROW *)malloc(sizeof(_JSAMPROW) * croppedHeight)) == NULL)
     THROW("Memory allocation failure");

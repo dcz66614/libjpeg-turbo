@@ -853,6 +853,67 @@ static void overflowTest(void)
   intsize = tj3YUVPlaneHeight(0, INT_MAX, TJSAMP_420);
   CHECKSIZEINT(tj3YUVPlaneHeight());
 
+#if SIZEOF_SIZE_T == 4
+  /* A destination pitch of INT_MAX with three output rows spans more
+     than a 32-bit size_t can represent.  tj3Decompress*() must reject
+     it instead of letting the row offsets wrap.  (On 64-bit platforms
+     the span is representable, so this case cannot be exercised.) */
+  {
+    int w = 2, h = 3, i, retval;
+    void *rgbBuf = NULL;
+    unsigned char *jpegBuf = NULL;
+    size_t jpegSize;
+    tjhandle handle = NULL;
+
+    if ((rgbBuf = malloc(w * h * 4 * sampleSize)) == NULL)
+      THROW("Memory allocation failure");
+    for (i = 0; i < w * h * 4; i++) setVal(rgbBuf, i, maxSample / 2);
+    jpegSize = tj3JPEGBufSize(w, h, TJSAMP_444);
+    if ((jpegBuf = (unsigned char *)tj3Alloc(jpegSize)) == NULL)
+      THROW("Memory allocation failure");
+    if ((handle = tj3Init(TJINIT_COMPRESS)) == NULL)
+      THROW_TJ(NULL);
+    if (lossless) {
+      TRY_TJ(handle, tj3Set(handle, TJPARAM_LOSSLESS, 1));
+      TRY_TJ(handle, tj3Set(handle, TJPARAM_LOSSLESSPSV, 1));
+    } else {
+      TRY_TJ(handle, tj3Set(handle, TJPARAM_QUALITY, 100));
+      TRY_TJ(handle, tj3Set(handle, TJPARAM_SUBSAMP, TJSAMP_444));
+    }
+    if (precision <= 8)
+      TRY_TJ(handle, tj3Compress8(handle, (unsigned char *)rgbBuf, w, 0, h,
+                                  TJPF_RGBX, &jpegBuf, &jpegSize));
+    else if (precision <= 12)
+      TRY_TJ(handle, tj3Compress12(handle, (short *)rgbBuf, w, 0, h,
+                                   TJPF_RGBX, &jpegBuf, &jpegSize));
+    else
+      TRY_TJ(handle, tj3Compress16(handle, (unsigned short *)rgbBuf, w, 0, h,
+                                   TJPF_RGBX, &jpegBuf, &jpegSize));
+    tj3Destroy(handle);  handle = NULL;
+    if ((handle = tj3Init(TJINIT_DECOMPRESS)) == NULL)
+      THROW_TJ(NULL);
+    if (precision <= 8)
+      retval = tj3Decompress8(handle, jpegBuf, jpegSize,
+                              (unsigned char *)rgbBuf, INT_MAX, TJPF_RGBX);
+    else if (precision <= 12)
+      retval = tj3Decompress12(handle, jpegBuf, jpegSize, (short *)rgbBuf,
+                               INT_MAX, TJPF_RGBX);
+    else
+      retval = tj3Decompress16(handle, jpegBuf, jpegSize,
+                               (unsigned short *)rgbBuf, INT_MAX, TJPF_RGBX);
+    if (retval != -1 ||
+        !strstr(tj3GetErrorStr(handle), "Invalid argument")) {
+      tj3Destroy(handle);
+      tj3Free(jpegBuf);
+      free(rgbBuf);
+      THROW("tj3Decompress*() accepted an unrepresentable pitch")
+    }
+    tj3Destroy(handle);
+    tj3Free(jpegBuf);
+    free(rgbBuf);
+  }
+#endif
+
 bailout:
   return;
 }
